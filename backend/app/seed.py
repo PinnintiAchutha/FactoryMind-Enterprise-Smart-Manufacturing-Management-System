@@ -9,6 +9,7 @@ from app.core.security import hash_password
 from app.ml.registry import train_all_models
 from app.models.auth import Permission, Role, SystemConfig, User
 from app.models.customers import Customer, CustomerOrder, CustomerOrderItem
+from app.models.finance import CostCenter, ManufacturingCostEntry, ProductionBudget
 from app.models.inventory import (
     InventoryItem,
     PurchaseOrder,
@@ -623,6 +624,24 @@ def seed_database(db: Session, train_ml: bool = True) -> None:
         [
             CustomerOrderItem(customer_order_id=co1.id, product_id=products[0].id, quantity=400, unit_price=245.0),
             CustomerOrderItem(customer_order_id=co2.id, product_id=products[1].id, quantity=400, unit_price=165.0),
+        ]
+    )
+
+    # 10b. Cost Centers, Budgets & Manufacturing Cost Ledger
+    cc1 = CostCenter(code="CC-PUN-CNC", name="Pune Precision Machining", factory_id=f1.id, monthly_budget_usd=65000.0, manager_name="Aarav Sharma")
+    cc2 = CostCenter(code="CC-DET-ASM", name="Detroit Assembly Line", factory_id=f2.id, monthly_budget_usd=58000.0, manager_name="Marcus Vance")
+    db.add_all([cc1, cc2])
+    db.flush()
+
+    period = now.strftime("%Y-%m")
+    db.add_all(
+        [
+            ProductionBudget(fiscal_period=period, cost_center_id=cc1.id, category="energy", allocated_usd=12000.0, notes="CNC spindle & HVAC power budget"),
+            ProductionBudget(fiscal_period=period, cost_center_id=cc1.id, category="overhead", allocated_usd=18000.0, notes="Tooling & calibration overhead"),
+            ProductionBudget(fiscal_period=period, cost_center_id=cc2.id, category="energy", allocated_usd=10500.0, notes="Robotic welding cell power"),
+            ManufacturingCostEntry(cost_center_id=cc1.id, production_order_id=po1.id, category="energy", amount_usd=7840.0, description="Monthly kWh draw for Line A CNC", reference_code="UTIL-2612-A", recorded_by="admin"),
+            ManufacturingCostEntry(cost_center_id=cc1.id, production_order_id=po1.id, category="overhead", amount_usd=9250.0, description="Carbide inserts and coolant replenishment", reference_code="OVH-2612-01", recorded_by="admin"),
+            ManufacturingCostEntry(cost_center_id=cc2.id, production_order_id=po3.id, category="energy", amount_usd=11200.0, description="Peak-hour robotic weld power surcharge", reference_code="UTIL-2612-B", recorded_by="admin"),
         ]
     )
 

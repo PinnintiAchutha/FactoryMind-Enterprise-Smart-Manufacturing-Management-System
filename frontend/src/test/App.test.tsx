@@ -4,6 +4,7 @@ import App from "../App";
 import { DataTable, KpiCard, StatusBadge } from "../components/UI";
 import { AuthProvider } from "../context/AuthContext";
 import { ThemeProvider, useTheme } from "../context/ThemeContext";
+import { FinancePage } from "../pages/FinancePage";
 import { IntelligencePage } from "../pages/IntelligencePage";
 import { MrpPage } from "../pages/MrpPage";
 import { ReportsPage } from "../pages/ReportsPage";
@@ -222,5 +223,42 @@ describe("FactoryMind Frontend Components & Pages", () => {
     await waitFor(() => expect(screen.getByText(/Bill of Materials & MRP Planning/i)).toBeInTheDocument());
     expect(screen.getAllByText(/MRP-261214-ABC/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/MAT-AL6061/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("renders FinancePage with cost summary and budget variance", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes("/finance/summary")) {
+        return new Response(
+          JSON.stringify({
+            recognized_revenue_usd: 164000,
+            procurement_spend_usd: 4800,
+            labor_cost_usd: 12000,
+            maintenance_spend_usd: 1500,
+            scrap_loss_usd: 800,
+            ledger_cost_usd: 28290,
+            total_operating_cost_usd: 47390,
+            gross_profit_usd: 116610,
+            gross_margin_pct: 71.1,
+            budget_variance: [
+              { budget_id: 1, fiscal_period: "2026-12", cost_center: "Pune Precision Machining", category: "energy", allocated_usd: 12000, actual_usd: 7840, variance_usd: 4160, status: "on_track" },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes("/finance/profitability")) {
+        return new Response(JSON.stringify({ items: [{ order_id: 1, order_number: "PO-2026-001", product_name: "Hydraulic Spindle", status: "in_progress", units: 420, scrap_units: 8, estimated_revenue_usd: 102900, total_cost_usd: 54000, estimated_profit_usd: 48900, margin_pct: 47.5 }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    render(
+      <AuthProvider>
+        <FinancePage />
+      </AuthProvider>
+    );
+    await waitFor(() => expect(screen.getByText(/Financial Management & Cost Accounting/i)).toBeInTheDocument());
+    expect(screen.getByText(/PO-2026-001/i)).toBeInTheDocument();
   });
 });
