@@ -7,6 +7,7 @@ from app.api.v1 import (
     auth,
     customers,
     dashboard,
+    finance,
     inventory,
     machines,
     maintenance,
@@ -34,6 +35,7 @@ api_router.include_router(inventory.router)
 api_router.include_router(quality.router)
 api_router.include_router(workforce.router)
 api_router.include_router(customers.router)
+api_router.include_router(finance.router)
 api_router.include_router(ml.router)
 api_router.include_router(mrp.router)
 api_router.include_router(reports.router)
