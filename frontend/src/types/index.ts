@@ -308,3 +308,60 @@ export interface MLModelRecord {
   trained_at: string;
   is_active: boolean;
 }
+
+export interface BOMItem {
+  id: number;
+  raw_material_id: number;
+  quantity_per_unit: number;
+  scrap_allowance_pct: number;
+  unit: string;
+  material_sku: string | null;
+  material_name: string | null;
+  unit_cost: number | null;
+}
+
+export interface BillOfMaterials {
+  id: number;
+  product_id: number;
+  product_sku: string | null;
+  product_name: string | null;
+  version: string;
+  is_active: boolean;
+  yield_pct: number;
+  notes: string | null;
+  created_at: string;
+  items: BOMItem[];
+}
+
+export interface MRPRecommendation {
+  id: number;
+  mrp_run_id: number;
+  raw_material_id: number;
+  material_sku: string | null;
+  material_name: string | null;
+  unit: string | null;
+  gross_requirement: number;
+  available_stock: number;
+  on_order_qty: number;
+  net_shortage: number;
+  suggested_order_qty: number;
+  recommended_supplier_id: number | null;
+  supplier_name: string | null;
+  estimated_cost: number;
+  status: string;
+  purchase_order_id: number | null;
+}
+
+export interface MRPRun {
+  id: number;
+  run_code: string;
+  factory_id: number | null;
+  horizon_days: number;
+  status: string;
+  orders_analyzed: number;
+  total_shortages: number;
+  estimated_procurement_cost: number;
+  created_by: string;
+  created_at: string;
+  recommendations: MRPRecommendation[];
+}

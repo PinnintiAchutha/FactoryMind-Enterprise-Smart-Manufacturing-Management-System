@@ -13,6 +13,7 @@ from app.models.inventory import (
     Warehouse,
 )
 from app.models.machines import DowntimeRecord, Machine, MachineSensorReading, MaintenanceRecord
+from app.models.mrp import BOMItem, BillOfMaterials, MRPRecommendation, MRPRun
 from app.models.organization import AttendanceRecord, Department, Employee, Factory, ShiftSchedule
 from app.models.production import ProductionBatch, ProductionOrder, ProductionSchedule, Product
 from app.models.quality import CorrectiveAction, DefectRecord, QualityInspection
@@ -41,6 +42,10 @@ __all__ = [
     "Machine",
     "MachineSensorReading",
     "MaintenanceRecord",
+    "BillOfMaterials",
+    "BOMItem",
+    "MRPRun",
+    "MRPRecommendation",
     "AttendanceRecord",
     "Department",
     "Employee",

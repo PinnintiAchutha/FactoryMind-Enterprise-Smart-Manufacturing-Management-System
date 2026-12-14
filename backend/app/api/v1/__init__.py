@@ -11,6 +11,7 @@ from app.api.v1 import (
     machines,
     maintenance,
     ml,
+    mrp,
     notifications,
     organizations,
     production,
@@ -34,6 +35,7 @@ api_router.include_router(quality.router)
 api_router.include_router(workforce.router)
 api_router.include_router(customers.router)
 api_router.include_router(ml.router)
+api_router.include_router(mrp.router)
 api_router.include_router(reports.router)
 api_router.include_router(notifications.router)
 api_router.include_router(ws.router)
