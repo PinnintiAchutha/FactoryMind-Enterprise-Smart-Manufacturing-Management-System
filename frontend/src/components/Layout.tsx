@@ -9,6 +9,7 @@ import {
   Cog,
   Factory as FactoryIcon,
   FileBarChart2,
+  GitBranch,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -30,6 +31,7 @@ import type { NotificationItem } from "../types";
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/production", label: "Production", icon: FactoryIcon },
+  { to: "/mrp", label: "BOM & MRP", icon: GitBranch },
   { to: "/machines", label: "Machines & Care", icon: Cog },
   { to: "/inventory", label: "Inventory", icon: Boxes },
   { to: "/quality", label: "Quality (QMS)", icon: ClipboardCheck },
