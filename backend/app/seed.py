@@ -19,10 +19,12 @@ from app.models.inventory import (
     Warehouse,
 )
 from app.models.machines import DowntimeRecord, Machine, MachineSensorReading, MaintenanceRecord
+from app.models.mrp import BOMItem, BillOfMaterials
 from app.models.organization import AttendanceRecord, Department, Employee, Factory, ShiftSchedule
 from app.models.production import Product, ProductionBatch, ProductionOrder, ProductionSchedule
 from app.models.quality import CorrectiveAction, DefectRecord, QualityInspection
 from app.services.alert_service import evaluate_operational_alerts
+from app.services.mrp_service import execute_mrp_explosion
 
 PERMISSIONS_SPEC = [
     ("organizations:write", "organizations", "Create and modify factories and departments"),
@@ -525,6 +527,22 @@ def seed_database(db: Session, train_ml: bool = True) -> None:
     db.add(po_pur)
     db.flush()
     db.add(PurchaseOrderItem(purchase_order_id=po_pur.id, raw_material_id=mats[1].id, quantity=1000.0, unit_cost=4.8))
+
+    # 8b. Bills of Materials & initial MRP Run
+    bom1 = BillOfMaterials(product_id=products[0].id, version="v1.0", is_active=True, yield_pct=98.0, notes="Precision spindle primary BOM")
+    bom2 = BillOfMaterials(product_id=products[1].id, version="v1.0", is_active=True, yield_pct=97.5, notes="Servo actuator sub-assembly BOM")
+    db.add_all([bom1, bom2])
+    db.flush()
+    db.add_all(
+        [
+            BOMItem(bom_id=bom1.id, raw_material_id=mats[0].id, quantity_per_unit=2.5, scrap_allowance_pct=3.0, unit="kg"),
+            BOMItem(bom_id=bom1.id, raw_material_id=mats[2].id, quantity_per_unit=2.0, scrap_allowance_pct=1.0, unit="pcs"),
+            BOMItem(bom_id=bom2.id, raw_material_id=mats[1].id, quantity_per_unit=3.2, scrap_allowance_pct=2.5, unit="kg"),
+            BOMItem(bom_id=bom2.id, raw_material_id=mats[3].id, quantity_per_unit=4.0, scrap_allowance_pct=2.0, unit="pcs"),
+        ]
+    )
+    db.flush()
+    execute_mrp_explosion(db, horizon_days=21, created_by="system")
 
     # 9. Quality Inspections, Defects & CAPA
     qi1 = QualityInspection(
