@@ -4,7 +4,9 @@ import App from "../App";
 import { DataTable, KpiCard, StatusBadge } from "../components/UI";
 import { AuthProvider } from "../context/AuthContext";
 import { ThemeProvider, useTheme } from "../context/ThemeContext";
+import { FinancePage } from "../pages/FinancePage";
 import { IntelligencePage } from "../pages/IntelligencePage";
+import { MrpPage } from "../pages/MrpPage";
 import { ReportsPage } from "../pages/ReportsPage";
 
 const ThemeProbe = () => {
@@ -147,5 +149,116 @@ describe("FactoryMind Frontend Components & Pages", () => {
     await waitFor(() => expect(screen.getAllByText("Machine Failure Predictor").length).toBeGreaterThanOrEqual(1));
     fireEvent.click(screen.getByText(/Run Local ML Prediction/i));
     await waitFor(() => expect(screen.getByText(/local_sklearn_inference/i)).toBeInTheDocument());
+  });
+
+  it("renders MrpPage with BOMs and MRP recommendations", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes("/mrp/boms")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              product_id: 1,
+              product_sku: "PRD-01",
+              product_name: "Hydraulic Spindle",
+              version: "v1.0",
+              is_active: true,
+              yield_pct: 98,
+              notes: null,
+              created_at: new Date().toISOString(),
+              items: [{ id: 1, raw_material_id: 1, quantity_per_unit: 2.5, scrap_allowance_pct: 3, unit: "kg", material_sku: "MAT-AL6061", material_name: "Aluminum", unit_cost: 6.4 }],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (u.includes("/mrp/runs")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              run_code: "MRP-261214-ABC",
+              factory_id: null,
+              horizon_days: 14,
+              status: "completed",
+              orders_analyzed: 2,
+              total_shortages: 1,
+              estimated_procurement_cost: 3200,
+              created_by: "system",
+              created_at: new Date().toISOString(),
+              recommendations: [
+                {
+                  id: 1,
+                  mrp_run_id: 1,
+                  raw_material_id: 1,
+                  material_sku: "MAT-AL6061",
+                  material_name: "Aluminum",
+                  unit: "kg",
+                  gross_requirement: 800,
+                  available_stock: 300,
+                  on_order_qty: 0,
+                  net_shortage: 500,
+                  suggested_order_qty: 500,
+                  recommended_supplier_id: 1,
+                  supplier_name: "Apex Alloys",
+                  estimated_cost: 3200,
+                  status: "open",
+                  purchase_order_id: null,
+                },
+              ],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    render(
+      <AuthProvider>
+        <MrpPage />
+      </AuthProvider>
+    );
+    await waitFor(() => expect(screen.getByText(/Bill of Materials & MRP Planning/i)).toBeInTheDocument());
+    expect(screen.getAllByText(/MRP-261214-ABC/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/MAT-AL6061/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("renders FinancePage with cost summary and budget variance", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes("/finance/summary")) {
+        return new Response(
+          JSON.stringify({
+            recognized_revenue_usd: 164000,
+            procurement_spend_usd: 4800,
+            labor_cost_usd: 12000,
+            maintenance_spend_usd: 1500,
+            scrap_loss_usd: 800,
+            ledger_cost_usd: 28290,
+            total_operating_cost_usd: 47390,
+            gross_profit_usd: 116610,
+            gross_margin_pct: 71.1,
+            budget_variance: [
+              { budget_id: 1, fiscal_period: "2026-12", cost_center: "Pune Precision Machining", category: "energy", allocated_usd: 12000, actual_usd: 7840, variance_usd: 4160, status: "on_track" },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes("/finance/profitability")) {
+        return new Response(JSON.stringify({ items: [{ order_id: 1, order_number: "PO-2026-001", product_name: "Hydraulic Spindle", status: "in_progress", units: 420, scrap_units: 8, estimated_revenue_usd: 102900, total_cost_usd: 54000, estimated_profit_usd: 48900, margin_pct: 47.5 }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    render(
+      <AuthProvider>
+        <FinancePage />
+      </AuthProvider>
+    );
+    await waitFor(() => expect(screen.getByText(/Financial Management & Cost Accounting/i)).toBeInTheDocument());
+    expect(screen.getByText(/PO-2026-001/i)).toBeInTheDocument();
   });
 });
