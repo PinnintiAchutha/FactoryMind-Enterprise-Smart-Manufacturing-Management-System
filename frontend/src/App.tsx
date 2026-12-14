@@ -13,6 +13,7 @@ import { InventoryPage } from "./pages/InventoryPage";
 import { QualityPage } from "./pages/QualityPage";
 import { WorkforcePage } from "./pages/WorkforcePage";
 import { CustomersPage } from "./pages/CustomersPage";
+import { FinancePage } from "./pages/FinancePage";
 import { IntelligencePage } from "./pages/IntelligencePage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { MrpPage } from "./pages/MrpPage";
@@ -43,6 +44,7 @@ const ProtectedRoutes: React.FC = () => {
           <Route path="/quality" element={<QualityPage />} />
           <Route path="/workforce" element={<WorkforcePage />} />
           <Route path="/customers" element={<CustomersPage />} />
+          <Route path="/finance" element={<FinancePage />} />
           <Route path="/intelligence" element={<IntelligencePage />} />
           <Route path="/reports" element={<ReportsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
