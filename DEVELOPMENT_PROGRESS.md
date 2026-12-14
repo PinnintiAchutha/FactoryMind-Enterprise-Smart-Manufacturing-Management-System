@@ -1,0 +1,17 @@
+# Development Progress — FactoryMind
+
+## Completed Milestones
+
+- **Phase 1 — Architecture & Scaffolding**: Defined bounded-context FastAPI backend, React/TS/Tailwind frontend, and local Scikit-learn pipeline architecture.
+- **Phase 2 — Database Design & Migrations**: Built 32 normalized SQLAlchemy 2.0 tables, configured Alembic, generated initial migration `795c87e145ef_initial_schema.py`, and created idempotent `app/seed.py`.
+- **Phase 3 — Auth, RBAC & Administration**: Implemented `bcrypt` password hashing, JWT access/refresh tokens, 7 enterprise roles, granular permissions, audit logging, system configs, and JSON backup/restore.
+- **Phase 4 — Manufacturing Dashboard**: Implemented real-time OEE (`Availability * Performance * Quality`), multi-factory comparison, bottleneck detection, and WebSocket telemetry stream.
+- **Phase 5 — Production Planning & Scheduling**: Implemented products, production orders, machine shift scheduling, batch tracking, capacity planning, and CSV import/export.
+- **Phase 6 — Machine & Maintenance Management**: Implemented equipment registry, IoT sensor ingestion, downtime logs, maintenance work orders, and preventive recommendations.
+- **Phase 7 — Inventory & Warehouse Management**: Implemented multi-warehouse stock, suppliers, raw materials, stock movements, purchase orders with receiving workflow, and valuation analytics.
+- **Phase 8 — Quality Management System**: Implemented inspections, batch quarantine rules, defect classification, CAPA workflows, and end-to-end batch traceability.
+- **Phase 9 — Workforce & Customer Management**: Implemented employees, skills, shifts, attendance, customers, sales orders, and on-time delivery metrics.
+- **Phase 10 — AI/ML Manufacturing Intelligence**: Built and validated 6 local Scikit-learn pipelines with `joblib` persistence and interactive inference endpoints.
+- **Phase 11 — Reports & Alerts**: Implemented previewable CSV & ReportLab PDF reports across 6 domains, operational alert rule evaluation, and notification preferences.
+- **Phase 12 & 13 — Frontend, Testing, Docker & Documentation**: Built 12 functional React/TypeScript pages with light/dark themes (including date-filtered reports with visualizations, CSV bulk import, machine telemetry & downtime logging, stock movement ledger, QMS defect/CAPA workflows, workforce shift/attendance modals, customer registration, and inline admin config/plant management), automated pytest & Vitest suites, Docker Compose setup, and full documentation.
+- **Verification & Hardening**: Fixed composite primary-key handling during JSON backup restoration (`role_permissions`), aligned CSV import response keys, expanded backend enterprise workflow & edge-case tests, and expanded frontend component/page Vitest tests.

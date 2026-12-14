@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Databases & Runtime Artifacts
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite3
+*.joblib
+**/backups/*.json
+**/backups/*.db
+logs/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/*.tsbuildinfo
+
+# Environment
+.env
+.env.local

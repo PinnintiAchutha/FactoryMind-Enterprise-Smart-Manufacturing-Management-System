@@ -1,0 +1,56 @@
+"""Export all ORM models so Alembic and SQLAlchemy metadata register every table."""
+
+from app.models.auth import AuditLog, Permission, Role, SystemConfig, User, role_permissions
+from app.models.customers import Customer, CustomerOrder, CustomerOrderItem
+from app.models.intelligence import MLModelRecord, Notification, NotificationPreference
+from app.models.inventory import (
+    InventoryItem,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    RawMaterial,
+    StockMovement,
+    Supplier,
+    Warehouse,
+)
+from app.models.machines import DowntimeRecord, Machine, MachineSensorReading, MaintenanceRecord
+from app.models.organization import AttendanceRecord, Department, Employee, Factory, ShiftSchedule
+from app.models.production import ProductionBatch, ProductionOrder, ProductionSchedule, Product
+from app.models.quality import CorrectiveAction, DefectRecord, QualityInspection
+
+__all__ = [
+    "AuditLog",
+    "Permission",
+    "Role",
+    "SystemConfig",
+    "User",
+    "role_permissions",
+    "Customer",
+    "CustomerOrder",
+    "CustomerOrderItem",
+    "MLModelRecord",
+    "Notification",
+    "NotificationPreference",
+    "InventoryItem",
+    "PurchaseOrder",
+    "PurchaseOrderItem",
+    "RawMaterial",
+    "StockMovement",
+    "Supplier",
+    "Warehouse",
+    "DowntimeRecord",
+    "Machine",
+    "MachineSensorReading",
+    "MaintenanceRecord",
+    "AttendanceRecord",
+    "Department",
+    "Employee",
+    "Factory",
+    "ShiftSchedule",
+    "ProductionBatch",
+    "ProductionOrder",
+    "ProductionSchedule",
+    "Product",
+    "CorrectiveAction",
+    "DefectRecord",
+    "QualityInspection",
+]

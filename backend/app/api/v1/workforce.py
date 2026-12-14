@@ -1,0 +1,165 @@
+"""Employee & Workforce Management APIs: Employees, Shifts, Attendance, Productivity."""
+
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.security import get_current_user, require_permissions
+from app.models.auth import User
+from app.models.organization import AttendanceRecord, Department, Employee, ShiftSchedule
+from app.schemas.organizations import (
+    AttendanceCreate,
+    AttendanceOut,
+    EmployeeCreate,
+    EmployeeOut,
+    EmployeeUpdate,
+    ShiftCreate,
+    ShiftOut,
+)
+from app.services.audit_service import log_audit
+
+router = APIRouter(prefix="/workforce", tags=["Workforce Management"])
+
+
+@router.get("/employees", response_model=List[EmployeeOut])
+def list_employees(
+    department_id: Optional[int] = None,
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    search: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    query = db.query(Employee)
+    if department_id:
+        query = query.filter(Employee.department_id == department_id)
+    if status_filter:
+        query = query.filter(Employee.status == status_filter)
+    if search:
+        like = f"%{search}%"
+        query = query.filter((Employee.full_name.ilike(like)) | (Employee.employee_code.ilike(like)))
+    return query.order_by(Employee.id.asc()).all()
+
+
+@router.post("/employees", response_model=EmployeeOut, status_code=status.HTTP_201_CREATED)
+def create_employee(
+    payload: EmployeeCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("workforce:write")),
+):
+    if db.query(Employee).filter((Employee.employee_code == payload.employee_code) | (Employee.email == payload.email)).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Employee code or email already exists")
+    if not db.query(Department).filter(Department.id == payload.department_id).first():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found")
+    emp = Employee(**payload.model_dump())
+    db.add(emp)
+    log_audit(db, action="employee_created", entity_type="employee", user_id=current_user.id, username=current_user.username)
+    db.commit()
+    db.refresh(emp)
+    return emp
+
+
+@router.patch("/employees/{emp_id}", response_model=EmployeeOut)
+def update_employee(
+    emp_id: int,
+    payload: EmployeeUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("workforce:write")),
+):
+    emp = db.query(Employee).filter(Employee.id == emp_id).first()
+    if not emp:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(emp, k, v)
+    db.commit()
+    db.refresh(emp)
+    return emp
+
+
+@router.get("/shifts", response_model=List[ShiftOut])
+def list_shifts(
+    employee_id: Optional[int] = None,
+    shift_name: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    query = db.query(ShiftSchedule)
+    if employee_id:
+        query = query.filter(ShiftSchedule.employee_id == employee_id)
+    if shift_name:
+        query = query.filter(ShiftSchedule.shift_name == shift_name)
+    return query.order_by(ShiftSchedule.shift_date.desc()).all()
+
+
+@router.post("/shifts", response_model=ShiftOut, status_code=status.HTTP_201_CREATED)
+def create_shift(
+    payload: ShiftCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("workforce:write")),
+):
+    if not db.query(Employee).filter(Employee.id == payload.employee_id).first():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
+    shift = ShiftSchedule(**payload.model_dump())
+    db.add(shift)
+    log_audit(db, action="shift_assigned", entity_type="shift_schedule", user_id=current_user.id, username=current_user.username)
+    db.commit()
+    db.refresh(shift)
+    return shift
+
+
+@router.get("/attendance", response_model=List[AttendanceOut])
+def list_attendance(
+    employee_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    query = db.query(AttendanceRecord)
+    if employee_id:
+        query = query.filter(AttendanceRecord.employee_id == employee_id)
+    return query.order_by(AttendanceRecord.work_date.desc()).limit(200).all()
+
+
+@router.post("/attendance", response_model=AttendanceOut, status_code=status.HTTP_201_CREATED)
+def log_attendance(
+    payload: AttendanceCreate,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(require_permissions("workforce:write")),
+):
+    existing = (
+        db.query(AttendanceRecord)
+        .filter(AttendanceRecord.employee_id == payload.employee_id, AttendanceRecord.work_date == payload.work_date)
+        .first()
+    )
+    if existing:
+        for k, v in payload.model_dump().items():
+            setattr(existing, k, v)
+        db.commit()
+        db.refresh(existing)
+        return existing
+    record = AttendanceRecord(**payload.model_dump())
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+@router.get("/analytics")
+def workforce_analytics(db: Session = Depends(get_db), _current_user: User = Depends(get_current_user)):
+    """Aggregate headcount, skill coverage, attendance rate, and productivity."""
+    employees = db.query(Employee).all()
+    attendance = db.query(AttendanceRecord).all()
+    present_count = sum(1 for a in attendance if a.status in ("present", "late"))
+    avg_productivity = round(sum(e.productivity_score for e in employees) / len(employees), 2) if employees else 0.0
+    skill_counts = {}
+    for e in employees:
+        for s in e.skills or []:
+            skill_counts[s] = skill_counts.get(s, 0) + 1
+    return {
+        "total_employees": len(employees),
+        "active_employees": sum(1 for e in employees if e.status == "active"),
+        "avg_productivity_score": avg_productivity,
+        "attendance_rate_pct": round((present_count / len(attendance)) * 100.0, 2) if attendance else 100.0,
+        "total_overtime_hours": round(sum(a.overtime_hours for a in attendance), 1),
+        "skill_distribution": skill_counts,
+    }

@@ -1,0 +1,127 @@
+"""Maintenance & Predictive Maintenance Management APIs."""
+
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.security import get_current_user, require_permissions
+from app.models.auth import User
+from app.models.machines import Machine, MaintenanceRecord
+from app.schemas.machines import MaintenanceCreate, MaintenanceOut, MaintenanceUpdate
+from app.services.audit_service import log_audit
+
+router = APIRouter(prefix="/maintenance", tags=["Maintenance & Predictive Care"])
+
+
+@router.get("", response_model=List[MaintenanceOut])
+def list_maintenance_records(
+    machine_id: Optional[int] = None,
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    maintenance_type: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    query = db.query(MaintenanceRecord)
+    if machine_id:
+        query = query.filter(MaintenanceRecord.machine_id == machine_id)
+    if status_filter:
+        query = query.filter(MaintenanceRecord.status == status_filter)
+    if maintenance_type:
+        query = query.filter(MaintenanceRecord.maintenance_type == maintenance_type)
+    return query.order_by(MaintenanceRecord.scheduled_date.desc()).all()
+
+
+@router.post("", response_model=MaintenanceOut, status_code=status.HTTP_201_CREATED)
+def create_maintenance_record(
+    payload: MaintenanceCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("maintenance:write")),
+):
+    machine = db.query(Machine).filter(Machine.id == payload.machine_id).first()
+    if not machine:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Machine not found")
+    record = MaintenanceRecord(**payload.model_dump())
+    db.add(record)
+    if payload.priority == "critical":
+        machine.status = "maintenance"
+    log_audit(
+        db,
+        action="maintenance_scheduled",
+        entity_type="maintenance_record",
+        user_id=current_user.id,
+        username=current_user.username,
+        details={"machine_id": machine.id, "type": payload.maintenance_type},
+    )
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+@router.patch("/{record_id}", response_model=MaintenanceOut)
+def update_maintenance_record(
+    record_id: int,
+    payload: MaintenanceUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("maintenance:write")),
+):
+    record = db.query(MaintenanceRecord).filter(MaintenanceRecord.id == record_id).first()
+    if not record:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Maintenance record not found")
+    data = payload.model_dump(exclude_unset=True)
+    for k, v in data.items():
+        setattr(record, k, v)
+    if record.status == "completed" and record.completed_at is None:
+        record.completed_at = datetime.now(timezone.utc)
+        machine = db.query(Machine).filter(Machine.id == record.machine_id).first()
+        if machine:
+            machine.status = "running"
+            machine.health_score = min(100.0, round(machine.health_score + 18.0, 1))
+            machine.failure_risk_level = "low"
+            machine.last_maintenance_at = record.completed_at
+    log_audit(
+        db,
+        action="maintenance_updated",
+        entity_type="maintenance_record",
+        entity_id=record.id,
+        user_id=current_user.id,
+        username=current_user.username,
+        details=data,
+    )
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+@router.get("/recommendations")
+def maintenance_recommendations(
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    """Generate preventive maintenance recommendations based on health score, operating hours, and failure history."""
+    machines = db.query(Machine).all()
+    recommendations = []
+    for m in machines:
+        history_count = len([r for r in m.maintenance_records if r.maintenance_type in ("corrective", "emergency")])
+        if m.health_score < 80.0 or m.failure_risk_level in ("medium", "high", "critical") or m.operating_hours > 3000:
+            urgency = "immediate" if m.health_score < 60.0 or m.failure_risk_level == "critical" else "scheduled"
+            recommendations.append(
+                {
+                    "machine_id": m.id,
+                    "machine_code": m.machine_code,
+                    "machine_name": m.name,
+                    "health_score": m.health_score,
+                    "failure_risk_level": m.failure_risk_level,
+                    "operating_hours": m.operating_hours,
+                    "prior_corrective_events": history_count,
+                    "urgency": urgency,
+                    "recommendation": (
+                        f"Perform bearing lubrication, spindle alignment, and thermal sensor calibration on {m.machine_code}."
+                        if urgency == "immediate"
+                        else f"Schedule routine preventive inspection for {m.machine_code} within 7 days."
+                    ),
+                }
+            )
+    return {"items": sorted(recommendations, key=lambda r: r["health_score"])}

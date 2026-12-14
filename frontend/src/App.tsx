@@ -1,0 +1,65 @@
+import React from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import { ThemeProvider } from "./context/ThemeContext";
+import { WebSocketProvider } from "./context/WebSocketContext";
+import { Layout } from "./components/Layout";
+import { LoadingState } from "./components/UI";
+import { LoginPage } from "./pages/LoginPage";
+import { DashboardPage } from "./pages/DashboardPage";
+import { ProductionPage } from "./pages/ProductionPage";
+import { MachinesPage } from "./pages/MachinesPage";
+import { InventoryPage } from "./pages/InventoryPage";
+import { QualityPage } from "./pages/QualityPage";
+import { WorkforcePage } from "./pages/WorkforcePage";
+import { CustomersPage } from "./pages/CustomersPage";
+import { IntelligencePage } from "./pages/IntelligencePage";
+import { ReportsPage } from "./pages/ReportsPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
+import { AdminPage } from "./pages/AdminPage";
+
+const ProtectedRoutes: React.FC = () => {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <LoadingState label="Initializing FactoryMind session..." />
+      </div>
+    );
+  }
+  if (!user) {
+    return <LoginPage />;
+  }
+  return (
+    <WebSocketProvider>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/production" element={<ProductionPage />} />
+          <Route path="/machines" element={<MachinesPage />} />
+          <Route path="/inventory" element={<InventoryPage />} />
+          <Route path="/quality" element={<QualityPage />} />
+          <Route path="/workforce" element={<WorkforcePage />} />
+          <Route path="/customers" element={<CustomersPage />} />
+          <Route path="/intelligence" element={<IntelligencePage />} />
+          <Route path="/reports" element={<ReportsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/admin" element={<AdminPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </WebSocketProvider>
+  );
+};
+
+export const App: React.FC = () => (
+  <ThemeProvider>
+    <AuthProvider>
+      <BrowserRouter>
+        <ProtectedRoutes />
+      </BrowserRouter>
+    </AuthProvider>
+  </ThemeProvider>
+);
+
+export default App;

@@ -1,0 +1,389 @@
+"""Inventory, Warehouse, Supplier, Stock Movement, and Purchase Order APIs."""
+
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session, joinedload
+
+from app.core.database import get_db
+from app.core.security import get_current_user, require_permissions
+from app.models.auth import User
+from app.models.inventory import (
+    InventoryItem,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    RawMaterial,
+    StockMovement,
+    Supplier,
+    Warehouse,
+)
+from app.schemas.inventory import (
+    InventoryItemCreate,
+    InventoryItemOut,
+    PurchaseOrderCreate,
+    PurchaseOrderOut,
+    RawMaterialCreate,
+    RawMaterialOut,
+    StockMovementCreate,
+    StockMovementOut,
+    SupplierCreate,
+    SupplierOut,
+    WarehouseCreate,
+    WarehouseOut,
+)
+from app.services.alert_service import emit_notification
+from app.services.audit_service import log_audit
+
+router = APIRouter(prefix="/inventory", tags=["Inventory & Warehouse Management"])
+
+
+def _serialize_inv(item: InventoryItem) -> InventoryItemOut:
+    mat = item.raw_material
+    wh = item.warehouse
+    is_low = bool(mat and item.quantity_on_hand <= mat.reorder_point)
+    return InventoryItemOut(
+        id=item.id,
+        warehouse_id=item.warehouse_id,
+        raw_material_id=item.raw_material_id,
+        quantity_on_hand=item.quantity_on_hand,
+        reserved_quantity=item.reserved_quantity,
+        bin_location=item.bin_location,
+        material_sku=mat.sku if mat else None,
+        material_name=mat.name if mat else None,
+        warehouse_name=wh.name if wh else None,
+        reorder_point=mat.reorder_point if mat else None,
+        unit_cost=mat.unit_cost if mat else None,
+        is_low_stock=is_low,
+    )
+
+
+@router.get("/warehouses", response_model=List[WarehouseOut])
+def list_warehouses(db: Session = Depends(get_db), _current_user: User = Depends(get_current_user)):
+    return db.query(Warehouse).order_by(Warehouse.id.asc()).all()
+
+
+@router.post("/warehouses", response_model=WarehouseOut, status_code=status.HTTP_201_CREATED)
+def create_warehouse(
+    payload: WarehouseCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("inventory:write")),
+):
+    if db.query(Warehouse).filter(Warehouse.code == payload.code).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Warehouse code already exists")
+    wh = Warehouse(**payload.model_dump())
+    db.add(wh)
+    log_audit(db, action="warehouse_created", entity_type="warehouse", user_id=current_user.id, username=current_user.username)
+    db.commit()
+    db.refresh(wh)
+    return wh
+
+
+@router.get("/suppliers", response_model=List[SupplierOut])
+def list_suppliers(db: Session = Depends(get_db), _current_user: User = Depends(get_current_user)):
+    return db.query(Supplier).order_by(Supplier.id.asc()).all()
+
+
+@router.post("/suppliers", response_model=SupplierOut, status_code=status.HTTP_201_CREATED)
+def create_supplier(
+    payload: SupplierCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("inventory:write")),
+):
+    if db.query(Supplier).filter(Supplier.code == payload.code).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Supplier code already exists")
+    sup = Supplier(**payload.model_dump())
+    db.add(sup)
+    log_audit(db, action="supplier_created", entity_type="supplier", user_id=current_user.id, username=current_user.username)
+    db.commit()
+    db.refresh(sup)
+    return sup
+
+
+@router.get("/materials", response_model=List[RawMaterialOut])
+def list_materials(
+    search: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    query = db.query(RawMaterial)
+    if search:
+        like = f"%{search}%"
+        query = query.filter((RawMaterial.sku.ilike(like)) | (RawMaterial.name.ilike(like)))
+    return query.order_by(RawMaterial.id.asc()).all()
+
+
+@router.post("/materials", response_model=RawMaterialOut, status_code=status.HTTP_201_CREATED)
+def create_material(
+    payload: RawMaterialCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("inventory:write")),
+):
+    if db.query(RawMaterial).filter(RawMaterial.sku == payload.sku).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Material SKU already exists")
+    mat = RawMaterial(**payload.model_dump())
+    db.add(mat)
+    log_audit(db, action="raw_material_created", entity_type="raw_material", user_id=current_user.id, username=current_user.username)
+    db.commit()
+    db.refresh(mat)
+    return mat
+
+
+@router.get("/items", response_model=List[InventoryItemOut])
+def list_inventory_items(
+    warehouse_id: Optional[int] = None,
+    low_stock_only: bool = False,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    query = db.query(InventoryItem).options(joinedload(InventoryItem.raw_material), joinedload(InventoryItem.warehouse))
+    if warehouse_id:
+        query = query.filter(InventoryItem.warehouse_id == warehouse_id)
+    items = [_serialize_inv(i) for i in query.order_by(InventoryItem.id.asc()).all()]
+    if low_stock_only:
+        items = [i for i in items if i.is_low_stock]
+    return items
+
+
+@router.post("/items", response_model=InventoryItemOut, status_code=status.HTTP_201_CREATED)
+def create_inventory_item(
+    payload: InventoryItemCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("inventory:write")),
+):
+    existing = (
+        db.query(InventoryItem)
+        .filter(
+            InventoryItem.warehouse_id == payload.warehouse_id,
+            InventoryItem.raw_material_id == payload.raw_material_id,
+        )
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Material already stocked in this warehouse")
+    item = InventoryItem(**payload.model_dump(), last_counted_at=datetime.now(timezone.utc))
+    db.add(item)
+    db.flush()
+    if payload.quantity_on_hand > 0:
+        db.add(
+            StockMovement(
+                inventory_item_id=item.id,
+                movement_type="inbound",
+                quantity=payload.quantity_on_hand,
+                reference_number="INIT",
+                notes="Initial stock allocation",
+                performed_by=current_user.username,
+            )
+        )
+    db.commit()
+    item = (
+        db.query(InventoryItem)
+        .options(joinedload(InventoryItem.raw_material), joinedload(InventoryItem.warehouse))
+        .filter(InventoryItem.id == item.id)
+        .first()
+    )
+    return _serialize_inv(item)
+
+
+@router.get("/movements", response_model=List[StockMovementOut])
+def list_stock_movements(
+    inventory_item_id: Optional[int] = None,
+    movement_type: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    query = db.query(StockMovement)
+    if inventory_item_id:
+        query = query.filter(StockMovement.inventory_item_id == inventory_item_id)
+    if movement_type:
+        query = query.filter(StockMovement.movement_type == movement_type)
+    return query.order_by(StockMovement.created_at.desc()).limit(limit).all()
+
+
+@router.post("/movements", response_model=StockMovementOut, status_code=status.HTTP_201_CREATED)
+def record_stock_movement(
+    payload: StockMovementCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("inventory:write")),
+):
+    item = (
+        db.query(InventoryItem)
+        .options(joinedload(InventoryItem.raw_material), joinedload(InventoryItem.warehouse))
+        .filter(InventoryItem.id == payload.inventory_item_id)
+        .first()
+    )
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Inventory item not found")
+
+    if payload.movement_type in ("outbound", "consumption"):
+        if item.quantity_on_hand < payload.quantity:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Insufficient stock on hand")
+        item.quantity_on_hand -= payload.quantity
+    elif payload.movement_type == "inbound":
+        item.quantity_on_hand += payload.quantity
+    elif payload.movement_type == "adjustment":
+        item.quantity_on_hand = payload.quantity
+
+    movement = StockMovement(
+        inventory_item_id=item.id,
+        movement_type=payload.movement_type,
+        quantity=payload.quantity,
+        reference_number=payload.reference_number,
+        notes=payload.notes,
+        performed_by=current_user.username,
+    )
+    db.add(movement)
+    if item.raw_material and item.quantity_on_hand <= item.raw_material.reorder_point:
+        emit_notification(
+            db,
+            category="low_inventory",
+            severity="warning",
+            title=f"Low Stock Alert: {item.raw_material.name}",
+            message=f"Stock dropped to {item.quantity_on_hand:.1f} {item.raw_material.unit} in {item.warehouse.name}.",
+            entity_type="inventory_item",
+            entity_id=str(item.id),
+        )
+    log_audit(
+        db,
+        action="stock_movement_recorded",
+        entity_type="inventory_item",
+        entity_id=item.id,
+        user_id=current_user.id,
+        username=current_user.username,
+        details={"type": payload.movement_type, "quantity": payload.quantity},
+    )
+    db.commit()
+    db.refresh(movement)
+    return movement
+
+
+@router.get("/purchase-orders", response_model=List[PurchaseOrderOut])
+def list_purchase_orders(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    query = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items))
+    if status_filter:
+        query = query.filter(PurchaseOrder.status == status_filter)
+    return query.order_by(PurchaseOrder.created_at.desc()).all()
+
+
+@router.post("/purchase-orders", response_model=PurchaseOrderOut, status_code=status.HTTP_201_CREATED)
+def create_purchase_order(
+    payload: PurchaseOrderCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("inventory:write")),
+):
+    po_num = payload.po_number or f"PUR-{datetime.now(timezone.utc).strftime('%y%m')}-{uuid.uuid4().hex[:5].upper()}"
+    total = sum(i.quantity * i.unit_cost for i in payload.items)
+    po = PurchaseOrder(
+        po_number=po_num,
+        supplier_id=payload.supplier_id,
+        warehouse_id=payload.warehouse_id,
+        status="ordered",
+        total_amount=round(total, 2),
+        expected_delivery=payload.expected_delivery,
+        notes=payload.notes,
+    )
+    db.add(po)
+    db.flush()
+    for line in payload.items:
+        db.add(
+            PurchaseOrderItem(
+                purchase_order_id=po.id,
+                raw_material_id=line.raw_material_id,
+                quantity=line.quantity,
+                unit_cost=line.unit_cost,
+            )
+        )
+    log_audit(
+        db,
+        action="purchase_order_created",
+        entity_type="purchase_order",
+        entity_id=po.id,
+        user_id=current_user.id,
+        username=current_user.username,
+        details={"po_number": po.po_number, "total_amount": po.total_amount},
+    )
+    db.commit()
+    return db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po.id).first()
+
+
+@router.post("/purchase-orders/{po_id}/receive", response_model=PurchaseOrderOut)
+def receive_purchase_order(
+    po_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permissions("inventory:write")),
+):
+    """Receive a purchase order, updating warehouse stock and creating inbound ledger movements."""
+    po = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po_id).first()
+    if not po:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Purchase order not found")
+    if po.status == "received":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Purchase order already received")
+
+    for line in po.items:
+        inv = (
+            db.query(InventoryItem)
+            .filter(InventoryItem.warehouse_id == po.warehouse_id, InventoryItem.raw_material_id == line.raw_material_id)
+            .first()
+        )
+        if not inv:
+            inv = InventoryItem(
+                warehouse_id=po.warehouse_id,
+                raw_material_id=line.raw_material_id,
+                quantity_on_hand=0.0,
+                bin_location="RCV-01",
+            )
+            db.add(inv)
+            db.flush()
+        inv.quantity_on_hand += line.quantity
+        db.add(
+            StockMovement(
+                inventory_item_id=inv.id,
+                movement_type="inbound",
+                quantity=line.quantity,
+                reference_number=po.po_number,
+                notes=f"Received PO {po.po_number}",
+                performed_by=current_user.username,
+            )
+        )
+    po.status = "received"
+    po.received_at = datetime.now(timezone.utc)
+    log_audit(
+        db,
+        action="purchase_order_received",
+        entity_type="purchase_order",
+        entity_id=po.id,
+        user_id=current_user.id,
+        username=current_user.username,
+        details={"po_number": po.po_number},
+    )
+    db.commit()
+    return db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(PurchaseOrder.id == po.id).first()
+
+
+@router.get("/valuation")
+def get_inventory_valuation(db: Session = Depends(get_db), _current_user: User = Depends(get_current_user)):
+    """Compute inventory valuation grouped by warehouse and material category."""
+    items = db.query(InventoryItem).options(joinedload(InventoryItem.raw_material), joinedload(InventoryItem.warehouse)).all()
+    total_value = 0.0
+    by_warehouse = {}
+    by_category = {}
+    for item in items:
+        mat = item.raw_material
+        wh = item.warehouse
+        if not mat or not wh:
+            continue
+        val = item.quantity_on_hand * mat.unit_cost
+        total_value += val
+        by_warehouse[wh.name] = round(by_warehouse.get(wh.name, 0.0) + val, 2)
+        by_category[mat.category] = round(by_category.get(mat.category, 0.0) + val, 2)
+    return {
+        "total_valuation_usd": round(total_value, 2),
+        "by_warehouse": by_warehouse,
+        "by_category": by_category,
+    }
